@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>短域名筛选器</title>
+<style>
+:root{color-scheme:dark;background:#10161f;color:#f0f5fc;font:16px/1.6 system-ui,sans-serif}
+*{box-sizing:border-box} body{margin:0} main{width:min(900px,100% - 32px);margin:36px auto}
+header{border-bottom:1px solid #354157;margin-bottom:24px} h1{margin:0;font-size:clamp(1.8rem,6vw,3rem);letter-spacing:-.03em} p{margin-top:0;color:#b9c8db}
+.kicker{font:700 .78rem ui-monospace,monospace;letter-spacing:.15em;color:#86e3c5}
+textarea,input,select,button{font:inherit;color:inherit;background:#1b2534;border:1px solid #536681;border-radius:8px;padding:8px 12px}
+textarea{width:100%;min-height:115px;resize:vertical}
+label{display:block} .row{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0} button{cursor:pointer} button:disabled{cursor:default;opacity:.5} .primary{background:#86e3c5;color:#102229;font-weight:bold}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #86e3c5;outline-offset:3px}
+section{border:1px solid #354157;border-radius:12px;padding:16px;margin-top:20px} ol{columns:2;margin:0;padding-left:36px} li{break-inside:avoid;padding:3px;font-family:ui-monospace,monospace} li span{color:#9bb5c9;font-size:.8rem}
+@media(max-width:530px){ol{columns:1} main{margin:20px auto}}
+</style>
+<main>
+<header><div class="kicker">DOMAIN SIEVE / OFFLINE</div><h1>短域名筛选器</h1><p>把已有候选按长度、后缀和好读程度整理出来。<strong>不查询注册状态。</strong></p></header>
+<form id="form">
+<label for="raw">候选名单 <small>（空格、逗号或换行分隔）</small></label>
+<textarea id="raw" spellcheck="false" placeholder="例如 neon.io, nova.dev, fox.app"></textarea>
+<div class="row">
+<label>长度 <select id="length"><option value="0">全部</option><option>3</option><option>4</option><option>5</option></select></label>
+<label>后缀 <select id="tld"><option value="">全部</option><option>io</option><option>com</option><option>dev</option><option>app</option></select></label>
+<label>包含 <input id="query" size="10" maxlength="5" placeholder="例如 no"></label>
+<label><input id="letters" type="checkbox"> 仅字母</label>
+</div>
+<div class="row"><button class="primary">筛选并排序</button><button type="button" id="sample">载入示例</button><button type="button" id="export" disabled>导出结果</button></div>
+</form>
+<section aria-labelledby="result-title"><h2 id="result-title">筛选结果</h2><p id="status" role="status">粘贴名单，或载入示例试试。</p><ol id="results"></ol><p id="note" hidden>分数只是好读程度的粗略参考；注册前请到注册商复核。</p></section>
+</main>
+<script>
+function rankDomains(raw, filters = {}) {
+  if (typeof raw !== "string") return [];
+
+  const options = filters && typeof filters === "object" ? filters : {};
+  const length = typeof options.length === "number" ? options.length : 0;
+  const tld = typeof options.tld === "string"
+    ? options.tld.toLowerCase().replace(/^\.+/, "")
+    : "";
+  const query = typeof options.query === "string" ? options.query.trim().toLowerCase() : "";
+  const lettersOnly = options.lettersOnly === true;
+  const seen = new Set();
+  const results = [];
+
+  for (const token of raw.split(/[\s,;]+/)) {
+    if (!/^[a-z0-9.-]+$/i.test(token)) continue;
+    const domain = token.toLowerCase();
+    const match = /^([a-z0-9-]{3,5})\.(io|com|dev|app)$/.exec(domain);
+    if (!match || seen.has(domain)) continue;
+
+    const label = match[1];
+    const suffix = match[2];
+    if (label.startsWith("xn--") || label.startsWith("-") || label.endsWith("-")) continue;
+    if (length !== 0 && label.length !== length) continue;
+    if (tld && suffix !== tld) continue;
+    if (query && !label.includes(query)) continue;
+    if (lettersOnly && !/^[a-z]+$/.test(label)) continue;
+
+    seen.add(domain);
+
+    let score = 100 - label.length * 10;
+    if (!/[0-9]/.test(label)) score += 8;
+    if (!/-/.test(label)) score += 8;
+    if (/[aeiou]/.test(label)) score += 7;
+
+    let consonantStreak = 0;
+    for (const char of label) {
+      if (/[a-z]/.test(char) && !/[aeiou]/.test(char)) {
+        consonantStreak++;
+        if (consonantStreak > 2) score -= 4;
+      } else {
+        consonantStreak = 0;
+      }
+    }
+
+    results.push({ domain, score });
+  }
+
+  return results.sort((a, b) =>
+    b.score - a.score || (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0)
+  );
+}
+const $ = id => document.getElementById(id);
+let matching = [];
+function render(){
+  matching = rankDomains($('raw').value,{length:Number($('length').value),tld:$('tld').value,query:$('query').value,lettersOnly:$('letters').checked});
+  $('results').replaceChildren(...matching.slice(0,100).map(({domain,score})=>{
+    const li=document.createElement('li'), span=document.createElement('span');
+    li.textContent=domain+' '; span.textContent=String(score)+' 分'; li.append(span); return li;
+  }));
+  $('status').textContent=matching.length ? '找到 '+matching.length+' 项'+(matching.length>100?'，仅预览前 100 项，导出可取全部。':'。'):'没有匹配项。请检查名单或放宽筛选条件。';
+  $('export').disabled=!matching.length; $('note').hidden=!matching.length;
+}
+$('form').addEventListener('submit', e=>{e.preventDefault(); render();});
+$('sample').onclick=()=>{$('raw').value='NEON.IO neon.io fox.app f0x.app nova.dev\nplum.io wrk.io go-to.com orbit.app noodle.com -bad.io sub.fox.app';render();};
+$('export').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([matching.map(x=>x.domain).join('\n')+'\n'],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a'); a.href=url; a.download='short-domain-candidates.txt'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+</script>
+</html>
